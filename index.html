@@ -53,7 +53,9 @@
     transform: rotate(-28deg); animation: shoot 11s 3s infinite; }
   .shoot.b { left: 46vw; top: 3vh; animation-delay: 8.5s; }
   @keyframes shoot { 0% { opacity: 0; transform: rotate(-28deg) translateX(0); } 1% { opacity: 1; } 9%, 100% { opacity: 0; transform: rotate(-28deg) translateX(-60vw); } }
-  .village { position: fixed; left: 0; bottom: 0; width: 100%; height: max(46vh, 19rem); }
+  .village { position: fixed; left: 0; bottom: 0; width: 100%; height: max(46vh, 19rem); overflow: visible; }
+  .intro main { padding-bottom: 0; }
+  @media (min-aspect-ratio: 4/3) { .treeside { transform: translateX(-150px); } .midlamp { display: none; } }
   .glow { animation: glow 4s infinite; }
   .glow:nth-of-type(2n) { animation-delay: -1.7s; }
   @keyframes glow { 0%, 100% { opacity: 1; } 45% { opacity: .82; } 50% { opacity: .5; } 55% { opacity: .95; } }
@@ -134,6 +136,7 @@
     text-underline-offset: .2em; padding: .7rem; display: block; margin: .6rem auto 0; }
   :focus-visible { outline: 3px solid var(--marigold); outline-offset: 3px; }
   .tag :focus-visible { outline-color: var(--pine); }
+  [tabindex="-1"]:focus { outline: none; }
 
   .error { color: var(--red-deep); font-weight: 600; margin-bottom: .9rem; }
   .shake { animation: shake .4s; }
@@ -289,9 +292,9 @@
   <use href="#house" transform="translate(300 262)"/><use href="#house" transform="translate(938 288)"/><use href="#house" transform="translate(1270 280) scale(1.15)"/>
   <use href="#pine" transform="translate(190 276)"/><use href="#pine" transform="translate(410 268) scale(.8)"/><use href="#pine" transform="translate(1050 292) scale(.9)"/><use href="#pine" transform="translate(1420 284) scale(1.25)"/>
   <path d="M0 350Q420 270 860 340T1600 320V420H0z" fill="#f3f6fd"/>
-  <use href="#lamp" transform="translate(858 356)"/><use href="#lamp" transform="translate(478 346)"/><use href="#lamp" transform="translate(1380 344)"/>
-  <use href="#xmas" transform="translate(664 352)"/>
-  <use href="#gift" transform="translate(772 358)" fill="#c62339"/><use href="#gift" transform="translate(728 372) scale(.8)" fill="#2750ad"/><use href="#gift" transform="translate(586 368) scale(.85)" fill="#e8b450"/>
+  <use href="#lamp" transform="translate(858 356)"/><use class="midlamp" href="#lamp" transform="translate(478 346)"/><use href="#lamp" transform="translate(1380 344)"/>
+  <g class="treeside"><use href="#xmas" transform="translate(664 352)"/>
+  <use href="#gift" transform="translate(772 358)" fill="#c62339"/><use href="#gift" transform="translate(728 372) scale(.8)" fill="#2750ad"/><use href="#gift" transform="translate(586 368) scale(.85)" fill="#e8b450"/></g>
   <g transform="translate(1010 366)"><circle cy="-22" r="30" fill="#fff"/><circle cy="-66" r="22" fill="#fff"/><path d="M-22-50q22 12 44 0l2 10q-24 12-48 0zM8-44l14 26-10 3-10-27z" fill="#c62339"/><path d="M-3-68l22 4-22 5z" fill="#f08a24"/><circle cx="-8" cy="-74" r="3"/><circle cx="8" cy="-74" r="3"/><circle cy="-28" r="3"/><circle cy="-14" r="3"/><path d="M-24-84h48M-15-86h30v-22h-30z" stroke="#8a1f35" stroke-width="5" fill="#8a1f35"/><path d="M-28-30l-28-18M28-30l28-20" stroke="#5a3a22" stroke-width="4" stroke-linecap="round"/></g>
 </svg><!--/scene-->
 <img class="corner" src="logo-dark.png" alt="Samruddhi Jewelcraft" width="760" height="284">
