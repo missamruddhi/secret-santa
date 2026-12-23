@@ -306,7 +306,7 @@
   <section id="s-intro" class="hang">
     <img class="brand" src="logo-dark.png" alt="Samruddhi Jewelcraft, Crafting Happiness" width="760" height="284">
     <h1 id="title" aria-label="Secret Santa">Secret Santa</h1>
-    <p class="invite">Pick a name, find a gift, keep the secret.</p>
+    <p class="invite" id="inviteText">Pick a name, find a gift, keep the secret.</p>
     <p class="days" id="days" hidden></p>
     <button class="btn goldbtn" id="openBtn">Open your invitation</button>
   </section>
@@ -316,7 +316,7 @@
     <form class="tag" id="loginForm" novalidate>
       <img class="mark" src="logo-light.png" alt="Samruddhi Jewelcraft" width="760" height="284">
       <h2 id="loginTitle" tabindex="-1">Who's playing Santa?</h2>
-      <p class="lede">Your code came from the organiser.</p>
+      <p class="lede" id="codeHint">Your code came from the organiser.</p>
       <div class="field"><label for="who">Your name</label>
         <select id="who"><option value="">Loading names…</option></select></div>
       <div class="field"><label for="code">Your 4-digit code</label>
@@ -389,7 +389,7 @@
     <div class="string"></div>
     <div class="tag">
       <h2 id="againTitle" tabindex="-1"></h2>
-      <p class="lede">You've already drawn. Make sure nobody is looking over your shoulder.</p>
+      <p class="lede"><span id="againNote">You've already drawn.</span> Make sure nobody is looking over your shoulder.</p>
       <button class="btn" id="againShow">Show my giftee</button>
       <button class="link leave">Not you? Go back</button>
     </div>
@@ -402,7 +402,7 @@
       <div class="giftee" id="stage"><div class="rays"></div><p class="name" id="revealName" aria-live="polite"></p>
         <svg class="box" viewBox="0 0 160 130" aria-hidden="true"><path d="M14 50h132v80H14z" fill="#e8b450"/><path d="M14 50h132v10H14z" fill="#d18d12"/><path d="M68 50h24v80H68z" fill="#f3f6fd"/>
           <g class="lid"><path d="M6 26h148v28H6z" fill="#ffc85a"/><path d="M68 26h24v28H68z" fill="#fff"/><path d="M80 26Q40 26 42 8q8-14 38 18 30-32 38-18 2 18-38 18z" fill="#f3f6fd" stroke="#a9bce6" stroke-width="3"/></g></svg></div>
-      <ul class="todo"><li id="todoBudget">Stay within the agreed budget.</li><li id="todoDate">Have it ready by the exchange date.</li><li>Wrap it without your name, and tell no one.</li></ul>
+      <ul class="todo"><li id="todoRound" hidden></li><li id="todoBudget">Stay within the agreed budget.</li><li id="todoDate">Have it ready by the exchange date.</li><li>Wrap it without your name, and tell no one.</li></ul>
       <button class="btn leave">Hide and finish</button>
     </div>
   </section>
@@ -560,7 +560,13 @@
     $('days').textContent = left ? left + (left === 1 ? ' day' : ' days') + ' to ' + (iso ? 'the gift exchange' : 'Christmas') : iso ? 'The gift exchange is today!' : 'Merry Christmas!';
   }
   countdown('');
+  var previousRound = '';
   function fillDetails(d) { // budget and exchange date come from the Settings tab, when filled in
+    previousRound = d.previousRound || '';
+    if (d.round) {
+      $('inviteText').textContent = d.round + '! Draw again for your Secret Santa gift.';
+      $('codeHint').textContent = d.round + ': use the same 4-digit code as before.';
+    }
     if (d.budget) {
       $('ruleBudget').textContent = 'Spend ' + d.budget + '. Not more, not less.';
       $('todoBudget').textContent = 'Budget: ' + d.budget;
@@ -658,6 +664,9 @@
     call('signIn', name, code).then(function (d) {
       me = { name: d.name, code: code, wheel: d.wheel, giftee: d.giftee };
       Sound.hello();
+      $('todoRound').hidden = !previousRound;
+      $('todoRound').textContent = d.kept ? 'Same giftee as your ' + previousRound + ' round.' : 'This is your new name, not your ' + previousRound + ' one.';
+      $('againNote').textContent = d.kept && previousRound ? 'Your giftee stays the same for this round, so there is nothing to draw.' : "You've already drawn.";
       if (d.giftee) {
         $('againTitle').textContent = 'Welcome back, ' + d.name;
         show('again', 'againTitle');

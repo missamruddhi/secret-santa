@@ -5,13 +5,15 @@
  * Names column and the web app follows; codes and status fill in by themselves.
  * Who drew whom shows in the Giftee column; the hidden "Draws" tab is the master record,
  * so typing over a giftee does not change a draw.
- * The budget and exchange date shown in the app come from the "Settings" tab.
+ * The budget, exchange date and round details come from the "Settings" tab.
+ * An earlier round is kept in a hidden tab, so nobody draws the same giftee twice.
  */
 const CONFIG = {
   SPREADSHEET_ID: 'PASTE_YOUR_GOOGLE_SHEET_ID',
   PEOPLE_SHEET: 'Employee Details',
   DRAWS_SHEET: 'Draws',
   SETTINGS_SHEET: 'Settings',
+  PREVIOUS_SHEET: 'Draws - Previous Round',
   TITLE: 'Secret Santa',
   MAX_WRONG_CODES: 5,
   LOCKOUT_SECONDS: 600
@@ -27,17 +29,51 @@ function setup() {
   console.log('Ready. ' + data.people.length + ' participants have access codes.');
 }
 
-/** Deletes every draw so the activity can start again. Codes stay the same. */
+/**
+ * Run once to begin the final round. Saves the first round in a hidden tab, then
+ * clears the draws of everyone except the people listed under "Keep giftee" in Settings.
+ */
+function startFinalRound() {
+  const kept = withLock_(function () {
+    const book = getBook_();
+    if (book.getSheetByName(CONFIG.PREVIOUS_SHEET)) {
+      fail_('The final round has already started. Nothing was changed.');
+    }
+    const rows = keptRows_(sync_(), true);
+    getDrawsSheet_(book).copyTo(book).setName(CONFIG.PREVIOUS_SHEET).hideSheet();
+    SpreadsheetApp.flush();
+    replaceDraws_(rows);
+    return rows.length;
+  });
+  console.log('Final round started. Giftees kept: ' + kept + '. Everyone else can draw again.');
+}
+
+/** Clears this round so it can be drawn again. "Keep giftee" people keep theirs; codes stay the same. */
 function resetAllDraws() {
   withLock_(function () {
-    const sheet = getDrawsSheet_(getBook_());
-    if (sheet.getLastRow() > 1) {
-      sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).clearContent();
-      SpreadsheetApp.flush();
-    }
-    sync_();
+    replaceDraws_(keptRows_(sync_(), false));
   });
-  console.log('All draws cleared.');
+  console.log('Draws cleared, except the people listed under "Keep giftee".');
+}
+
+/** Draw rows of the "Keep giftee" people. In strict mode a missing person or draw stops everything. */
+function keptRows_(data, strict) {
+  const rows = [];
+  readSettings_().keep.forEach(function (key) {
+    const person = data.people.filter(function (p) { return p.key === key; })[0];
+    const giftee = person && gifteeName_(data, person);
+    if (giftee) rows.push([data.pairs[key].at, person.name, giftee]);
+    else if (strict) fail_('"' + key + '" is listed under Keep giftee but has no draw. Check the spelling in Settings.');
+  });
+  return rows;
+}
+
+function replaceDraws_(rows) {
+  const sheet = getDrawsSheet_(getBook_());
+  if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).clearContent();
+  if (rows.length) sheet.getRange(2, 1, rows.length, 3).setValues(rows);
+  SpreadsheetApp.flush();
+  sync_();
 }
 
 /* ---------- Web app ---------- */
@@ -70,6 +106,8 @@ function getLobby() {
       budget: settings.budget,
       exchangeDate: settings.exchangeDate,
       exchangeText: settings.exchangeText,
+      round: settings.round,
+      previousRound: settings.previousRound,
       names: data.people.map(function (p) { return p.name; }),
       drawn: Object.keys(data.pairs).length
     };
@@ -84,6 +122,7 @@ function signIn(name, code) {
     return {
       name: me.name,
       giftee: gifteeName_(data, me),
+      kept: readSettings_().keep.indexOf(me.key) >= 0,
       wheel: data.people
         .filter(function (p) { return p.key !== me.key; })
         .map(function (p) { return p.name; })
@@ -102,7 +141,7 @@ function drawGiftee(name, code, agreed) {
       if (existing) return { giftee: existing, alreadyDrawn: true };
 
       if (agreed !== true) fail_('Agree to the rules before you draw.');
-      const giftee = pickGiftee_(data.people, data.pairs, me.key);
+      const giftee = pickGiftee_(data.people, data.pairs, me.key, readPrevious_());
       if (!giftee) {
         fail_('No valid name is left for you. Ask the organiser to add another participant or reset the draw.');
       }
@@ -119,9 +158,10 @@ function drawGiftee(name, code, agreed) {
 
 /**
  * Random giftee who is not the drawer, is not taken, and still leaves every
- * remaining person someone other than themselves to draw.
+ * remaining person someone other than themselves to draw. Last round's giftee is
+ * avoided too, and only allowed if there is no other way to complete the round.
  */
-function pickGiftee_(people, pairs, myKey) {
+function pickGiftee_(people, pairs, myKey, previous) {
   const taken = {};
   Object.keys(pairs).forEach(function (k) { taken[pairs[k].giftee] = true; });
 
@@ -131,23 +171,28 @@ function pickGiftee_(people, pairs, myKey) {
     .map(function (p) { return p.key; });
 
   const options = shuffle_(pool.filter(function (p) { return p.key !== myKey; }));
-  for (let i = 0; i < options.length; i++) {
-    const rest = pool
-      .filter(function (p) { return p.key !== options[i].key; })
-      .map(function (p) { return p.key; });
-    if (everyoneCanDraw_(waiting, rest)) return options[i];
+  const fresh = options.filter(function (p) { return p.key !== previous[myKey]; });
+  const attempts = [[fresh, previous], [fresh, {}], [options, {}]];
+  for (let a = 0; a < attempts.length; a++) {
+    const choices = attempts[a][0];
+    for (let i = 0; i < choices.length; i++) {
+      const rest = pool
+        .filter(function (p) { return p.key !== choices[i].key; })
+        .map(function (p) { return p.key; });
+      if (everyoneCanDraw_(waiting, rest, attempts[a][1])) return choices[i];
+    }
   }
   // A leaver can make a full match impossible; still give this person a valid name.
   return options[0] || null;
 }
 
-/** Bipartite matching: can each giver get a different receiver who isn't them? */
-function everyoneCanDraw_(givers, receivers) {
+/** Bipartite matching: can each giver get a different receiver who isn't them or in "avoid"? */
+function everyoneCanDraw_(givers, receivers, avoid) {
   const matchedTo = {};
   function place(giver, seen) {
     for (let i = 0; i < receivers.length; i++) {
       const r = receivers[i];
-      if (r === giver || seen[r]) continue;
+      if (r === giver || r === avoid[giver] || seen[r]) continue;
       seen[r] = true;
       if (matchedTo[r] === undefined || place(matchedTo[r], seen)) {
         matchedTo[r] = giver;
@@ -186,7 +231,19 @@ function getDrawsSheet_(book) {
   return sheet;
 }
 
-/** Budget and exchange date. Both are optional; the app uses general wording when they are blank. */
+/** Who drew whom in the previous round, as { santa: giftee }. Empty when there was none. */
+function readPrevious_() {
+  const sheet = getBook_().getSheetByName(CONFIG.PREVIOUS_SHEET);
+  const previous = {};
+  if (sheet && sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().forEach(function (r) {
+      previous[String(r[1]).trim().toLowerCase()] = String(r[2]).trim().toLowerCase();
+    });
+  }
+  return previous;
+}
+
+/** Everything in Settings is optional; the app uses general wording when a value is blank. */
 function readSettings_() {
   const book = getBook_();
   let sheet = book.getSheetByName(CONFIG.SETTINGS_SHEET);
@@ -199,12 +256,20 @@ function readSettings_() {
     ]);
     sheet.getRange(1, 1, 1, 3).setFontWeight('bold');
   }
-  const values = sheet.getRange(2, 2, 2, 1).getValues();
-  const budget = values[0][0];
-  const date = values[1][0];
+  const found = {};
+  sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), 2).getValues().forEach(function (r) {
+    found[String(r[0]).trim().toLowerCase()] = r[1];
+  });
+  const value = function (label) { return found[label] === undefined ? '' : found[label]; };
+  const budget = value('gift budget');
+  const date = value('exchange date');
   const zone = book.getSpreadsheetTimeZone();
   const isDate = date instanceof Date;
   return {
+    round: String(value('round name')).trim(),
+    previousRound: String(value('previous round')).trim(),
+    keep: String(value('keep giftee')).split(',')
+      .map(function (n) { return n.trim().replace(/\s+/g, ' ').toLowerCase(); }).filter(String),
     budget: typeof budget === 'number' ? '\u20B9' + budget.toLocaleString('en-IN') : String(budget).trim(),
     exchangeDate: isDate ? Utilities.formatDate(date, zone, 'yyyy-MM-dd') : '',
     exchangeText: isDate ? Utilities.formatDate(date, zone, 'EEEE, d MMMM') : ''
@@ -267,9 +332,13 @@ function sync_() {
   Object.keys(duplicateRow).forEach(function (i) {
     newStatus[i] = 'Duplicate name - make it unique';
   });
+  const taken = {};
+  Object.keys(pairs).forEach(function (k) { taken[pairs[k].giftee] = true; });
+  const free = people.filter(function (p) { return !taken[p.key]; });
   people.forEach(function (p) {
     const pair = pairs[p.key];
-    newStatus[p.row] = pair ? 'Drawn' : 'Not drawn yet';
+    const stuck = !pair && !free.some(function (f) { return f.key !== p.key; });
+    newStatus[p.row] = pair ? 'Drawn' : stuck ? 'Added too late - no name left' : 'Not drawn yet';
     newDates[p.row] = pair ? pair.at : '';
     newGiftees[p.row] = pair ? byKey[pair.giftee].name : '';
   });
