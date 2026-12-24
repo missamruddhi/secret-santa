@@ -14,6 +14,7 @@ const CONFIG = {
   DRAWS_SHEET: 'Draws',
   SETTINGS_SHEET: 'Settings',
   PREVIOUS_SHEET: 'Draws - Previous Round',
+  REMOTE_SHEET: 'Remote Team',
   TITLE: 'Secret Santa',
   MAX_WRONG_CODES: 5,
   LOCKOUT_SECONDS: 600
@@ -84,9 +85,12 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-/** Requests from the public site. Only these three functions can be called. */
+/** Requests from the public site. Only the functions listed here can be called. */
 function doPost(e) {
-  const api = { getLobby: getLobby, signIn: signIn, drawGiftee: drawGiftee };
+  const api = {
+    getLobby: getLobby, signIn: signIn, drawGiftee: drawGiftee,
+    remoteLobby: remoteLobby, remoteSignIn: remoteSignIn, remoteDraw: remoteDraw
+  };
   let result = { ok: false, message: 'That request was not understood. Refresh the page and try again.' };
   try {
     const request = JSON.parse(e.postData.contents);
@@ -152,6 +156,89 @@ function drawGiftee(name, code, agreed) {
       return { giftee: giftee.name, alreadyDrawn: false };
     });
   });
+}
+
+/* ---------- Remote team ----------
+ * A separate group with its own link and its own tab. The organiser fills in the
+ * Giftee column, and the app only reveals it. Nothing here touches the main draw.
+ * To let someone reveal again, clear their "Drawn At" cell.
+ */
+
+function remoteLobby() {
+  return respond_(function () {
+    const people = withLock_(syncRemote_).people;
+    return {
+      names: people.map(function (p) { return p.name; }),
+      drawn: people.filter(function (p) { return p.drawnAt && p.giftee; }).length
+    };
+  });
+}
+
+function remoteSignIn(name, code) {
+  return respond_(function () {
+    const data = withLock_(syncRemote_);
+    const me = authenticate_(data, name, code);
+    return {
+      name: me.name,
+      giftee: me.drawnAt && me.giftee ? me.giftee : null,
+      wheel: data.people
+        .filter(function (p) { return p.key !== me.key; })
+        .map(function (p) { return p.name; })
+    };
+  });
+}
+
+function remoteDraw(name, code, agreed) {
+  return respond_(function () {
+    return withLock_(function () {
+      const data = syncRemote_();
+      const me = authenticate_(data, name, code);
+      if (!me.giftee) fail_('Your giftee is not set up correctly yet. Please tell the organiser.');
+      if (me.drawnAt) return { giftee: me.giftee, alreadyDrawn: true };
+      if (agreed !== true) fail_('Agree to the rules before you draw.');
+      data.sheet.getRange(me.row + 2, 4).setNumberFormat('dd-mmm-yyyy hh:mm').setValue(new Date());
+      SpreadsheetApp.flush();
+      syncRemote_();
+      return { giftee: me.giftee, alreadyDrawn: false };
+    });
+  });
+}
+
+/** Columns: Names, Access Code, Status, Drawn At, Giftee. Adds missing codes and checks every pair. */
+function syncRemote_() {
+  const sheet = getBook_().getSheetByName(CONFIG.REMOTE_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) fail_('The remote team list is not ready yet.');
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
+  const clean = function (v) { return String(v).trim().replace(/\s+/g, ' '); };
+
+  const byKey = {};
+  const usedCodes = {};
+  const chosen = {};
+  const people = [];
+  rows.forEach(function (r, i) {
+    const name = clean(r[0]);
+    const key = name.toLowerCase();
+    if (!name || byKey[key]) return;
+    const code = clean(r[1]);
+    const valid = /^\d{4}$/.test(code) && !usedCodes[code];
+    if (valid) usedCodes[code] = true;
+    byKey[key] = { name: name, key: key, row: i, code: valid ? code : '', drawnAt: r[3], wants: clean(r[4]).toLowerCase() };
+    people.push(byKey[key]);
+    chosen[byKey[key].wants] = (chosen[byKey[key].wants] || 0) + 1;
+  });
+
+  const codes = rows.map(function () { return ''; });
+  const status = rows.map(function (r) { return clean(r[0]) ? 'Duplicate name - make it unique' : ''; });
+  people.forEach(function (p) {
+    if (!p.code) p.code = newCode_(usedCodes);
+    const target = byKey[p.wants];
+    p.giftee = target && target !== p && chosen[p.wants] === 1 ? target.name : '';
+    codes[p.row] = p.code;
+    status[p.row] = !p.giftee ? 'Check giftee - blank, repeated or not in this list' : p.drawnAt ? 'Drawn' : 'Not drawn yet';
+  });
+  writeIfChanged_(sheet, 2, rows.map(function (r) { return clean(r[1]); }), codes, '@');
+  writeIfChanged_(sheet, 3, rows.map(function (r) { return String(r[2]); }), status, null);
+  return { sheet: sheet, people: people };
 }
 
 /* ---------- Matching ---------- */
